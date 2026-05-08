@@ -1017,6 +1017,7 @@ def flex_children(box, children):
         flex_children = []
         for child in children:
             child.is_floated = lambda: False
+            child.is_page_float = lambda: False
             if child.is_in_normal_flow():
                 child.is_flex_item = True
             if isinstance(child, boxes.TextBox) and not child.text.strip(' '):
@@ -1051,6 +1052,7 @@ def grid_children(box, children):
     if isinstance(box, boxes.GridContainerBox):
         grid_children = []
         for child in children:
+            child.is_page_float = lambda: False
             if child.is_in_normal_flow():
                 child.is_grid_item = True
             if isinstance(child, boxes.TextBox) and not child.text.strip(' '):

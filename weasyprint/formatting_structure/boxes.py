@@ -288,6 +288,13 @@ class Box:
         """Return whether this box is floated."""
         return self.style['float'] in ('left', 'right', 'inline-start', 'inline-end')
 
+    def is_page_float(self):
+        """Return whether this box is a page float."""
+        float_ = self.style['float']
+        return (
+            self.style.get('float_reference', 'inline') == 'page' and
+            isinstance(float_, tuple) and float_[0] == 'snap-block')
+
     def is_footnote(self):
         """Return whether this box is a footnote."""
         return self.style['float'] == 'footnote'
@@ -310,6 +317,7 @@ class Box:
         """Return whether this box is monolithic."""
         # https://www.w3.org/TR/css-break-3/#monolithic
         return (
+            self.is_page_float() or
             isinstance(self, AtomicInlineLevelBox) or
             isinstance(self, ReplacedBox) or
             self.style['overflow'] in ('auto', 'scroll') or

@@ -13,6 +13,13 @@ def outer_area(box):
             box.margin_width(), box.margin_height())
 
 
+def box_id(page, id_):
+    """Return the first box with given element id."""
+    for box in page.descendants():
+        if box.element is not None and box.element.get('id') == id_:
+            return box
+
+
 @assert_no_logs
 def test_floats_1():
     # adjacent-floats-001
@@ -840,3 +847,326 @@ def test_first_letter_float():
     assert first_letter.position_x == 0
     # TODO: fix problem described in #1859.
     # assert text.position_x == 20
+
+
+@assert_no_logs
+def test_page_float_snap_block_not_near_edge():
+    page, = render_pages('''
+      <style>
+        @page { size: 100px; margin: 10px }
+        body { margin: 0 }
+        #before { height: 20px }
+        #figure {
+          float-reference: page;
+          float: snap-block(10px, end);
+          height: 20px;
+          width: 80px;
+        }
+        #after { height: 10px }
+      </style>
+      <body>
+        <div id="before"></div>
+        <div id="figure"></div>
+        <div id="after"></div>
+      </body>''')
+
+    assert box_id(page, 'figure').position_y == 30
+    assert box_id(page, 'after').position_y == 50
+
+
+@assert_no_logs
+def test_page_float_snap_block_end_fill_gap():
+    page, = render_pages('''
+      <style>
+        @page { size: 100px; margin: 10px }
+        body { margin: 0 }
+        #before { height: 50px }
+        #figure {
+          float-reference: page;
+          float: snap-block(20px, end);
+          height: 20px;
+          width: 80px;
+        }
+        #after { height: 10px }
+      </style>
+      <body>
+        <div id="before"></div>
+        <div id="figure"></div>
+        <div id="after"></div>
+      </body>''')
+
+    assert box_id(page, 'figure').position_y == 70
+    assert box_id(page, 'after').position_y == 60
+
+
+@assert_no_logs
+def test_page_float_snap_block_near_start_stays_in_flow():
+    page, = render_pages('''
+      <style>
+        @page { size: 100px; margin: 10px }
+        body { margin: 0 }
+        #before { height: 5px }
+        #figure {
+          float-reference: page;
+          float: snap-block(10px);
+          height: 20px;
+          width: 80px;
+        }
+        #after { height: 10px }
+      </style>
+      <body>
+        <div id="before"></div>
+        <div id="figure"></div>
+        <div id="after"></div>
+      </body>''')
+
+    assert box_id(page, 'figure').position_y == 15
+    assert box_id(page, 'after').position_y == 35
+
+
+@assert_no_logs
+def test_page_float_snap_block_near_end_stays_in_flow():
+    page, = render_pages('''
+      <style>
+        @page { size: 100px; margin: 10px }
+        body { margin: 0 }
+        #before { height: 40px }
+        #figure {
+          float-reference: page;
+          float: snap-block;
+          height: 20px;
+          width: 80px;
+        }
+        #after { height: 10px }
+      </style>
+      <body>
+        <div id="before"></div>
+        <div id="figure"></div>
+        <div id="after"></div>
+      </body>''')
+
+    assert box_id(page, 'figure').position_y == 50
+    assert box_id(page, 'after').position_y == 70
+
+
+@assert_no_logs
+def test_page_float_snap_block_overflow_fill_gap():
+    page_1, page_2 = render_pages('''
+      <style>
+        @page { size: 100px; margin: 10px }
+        body { margin: 0 }
+        #before { height: 65px }
+        #figure {
+          float-reference: page;
+          float: snap-block(20px, end);
+          height: 20px;
+          width: 80px;
+        }
+        #after { height: 10px }
+      </style>
+      <body>
+        <div id="before"></div>
+        <div id="figure"></div>
+        <div id="after"></div>
+      </body>''')
+
+    assert box_id(page_1, 'figure') is None
+    assert box_id(page_1, 'after').position_y == 75
+    assert box_id(page_2, 'figure').position_y == 10
+    assert box_id(page_2, 'after') is None
+
+
+@assert_no_logs
+def test_page_float_snap_block_threshold_too_small():
+    page_1, page_2 = render_pages('''
+      <style>
+        @page { size: 100px; margin: 10px }
+        body { margin: 0 }
+        #before { height: 65px }
+        #figure {
+          float-reference: page;
+          float: snap-block(2px, end);
+          height: 20px;
+          width: 80px;
+        }
+        #after { height: 10px }
+      </style>
+      <body>
+        <div id="before"></div>
+        <div id="figure"></div>
+        <div id="after"></div>
+      </body>''')
+
+    assert box_id(page_1, 'figure') is None
+    assert box_id(page_1, 'after') is None
+    assert box_id(page_2, 'figure').position_y == 10
+    assert box_id(page_2, 'after').position_y == 30
+
+
+@assert_no_logs
+def test_page_float_snap_block_near_overflow_fill_gap():
+    page_1, page_2 = render_pages('''
+      <style>
+        @page { size: 100px; margin: 10px }
+        body { margin: 0 }
+        #before { height: 65px }
+        #figure {
+          float-reference: page;
+          float: snap-block(20px);
+          height: 20px;
+          width: 80px;
+        }
+        #after { height: 10px }
+      </style>
+      <body>
+        <div id="before"></div>
+        <div id="figure"></div>
+        <div id="after"></div>
+      </body>''')
+
+    assert box_id(page_1, 'figure') is None
+    assert box_id(page_1, 'after').position_y == 75
+    assert box_id(page_2, 'figure').position_y == 10
+    assert box_id(page_2, 'after') is None
+
+
+@assert_no_logs
+def test_page_float_snap_block_near_overflow_uses_anchor_distance():
+    page_1, page_2 = render_pages('''
+      <style>
+        @page { size: 100px; margin: 10px }
+        body { margin: 0 }
+        #before { height: 75px }
+        #figure {
+          float-reference: page;
+          float: snap-block(10px);
+          height: 50px;
+          width: 80px;
+        }
+        #after { height: 5px }
+      </style>
+      <body>
+        <div id="before"></div>
+        <div id="figure"></div>
+        <div id="after"></div>
+      </body>''')
+
+    assert box_id(page_1, 'figure') is None
+    assert box_id(page_1, 'after').position_y == 85
+    assert box_id(page_2, 'figure').position_y == 10
+    assert box_id(page_2, 'after') is None
+
+
+@assert_no_logs
+def test_page_float_snap_block_breaks_earlier_content():
+    page_1, page_2 = render_pages('''
+      <style>
+        @page { size: 100px; margin: 10px }
+        body { margin: 0 }
+        #before { height: 35px }
+        #text { height: 20px }
+        #figure {
+          float-reference: page;
+          float: snap-block(8px, end);
+          height: 40px;
+          width: 80px;
+        }
+      </style>
+      <body>
+        <div id="before"></div>
+        <div id="text"></div>
+        <div id="figure"></div>
+      </body>''')
+
+    assert box_id(page_1, 'before').position_y == 10
+    assert box_id(page_1, 'text') is None
+    assert box_id(page_1, 'figure').position_y == 50
+    assert box_id(page_2, 'text').position_y == 10
+    assert box_id(page_2, 'figure') is None
+
+
+@assert_no_logs
+def test_page_float_snap_block_earlier_break_threshold_too_small():
+    page_1, page_2 = render_pages('''
+      <style>
+        @page { size: 100px; margin: 10px }
+        body { margin: 0 }
+        #before { height: 35px }
+        #text { height: 20px }
+        #figure {
+          float-reference: page;
+          float: snap-block(7px, end);
+          height: 40px;
+          width: 80px;
+        }
+      </style>
+      <body>
+        <div id="before"></div>
+        <div id="text"></div>
+        <div id="figure"></div>
+      </body>''')
+
+    assert box_id(page_1, 'before').position_y == 10
+    assert box_id(page_1, 'text').position_y == 45
+    assert box_id(page_1, 'figure') is None
+    assert box_id(page_2, 'figure').position_y == 10
+
+
+@assert_no_logs
+def test_page_float_snap_block_fragmented_candidate():
+    page_1, page_2 = render_pages('''
+      <style>
+        @page { size: 100px; margin: 10px }
+        body { margin: 0 }
+        #before { height: 55px }
+        #figure {
+          float-reference: page;
+          float: snap-block(20px, end);
+          width: 80px;
+        }
+        #part-1 { height: 20px }
+        #part-2 { height: 15px }
+        #after { height: 10px }
+      </style>
+      <body>
+        <div id="before"></div>
+        <div id="figure">
+          <div id="part-1"></div>
+          <div id="part-2"></div>
+        </div>
+        <div id="after"></div>
+      </body>''')
+
+    assert box_id(page_1, 'figure') is None
+    assert box_id(page_1, 'part-1') is None
+    assert box_id(page_1, 'part-2') is None
+    assert box_id(page_1, 'after').position_y == 65
+    assert box_id(page_2, 'figure').position_y == 10
+    assert box_id(page_2, 'part-1').position_y == 10
+    assert box_id(page_2, 'part-2').position_y == 30
+    assert box_id(page_2, 'after') is None
+
+
+@assert_no_logs
+def test_page_float_snap_block_multiple():
+    page, = render_pages('''
+      <style>
+        @page { size: 100px; margin: 10px }
+        body { margin: 0 }
+        #before { height: 50px }
+        .figure {
+          float-reference: page;
+          float: snap-block(20px, end);
+          width: 80px;
+        }
+        #figure-1 { height: 20px }
+        #figure-2 { height: 10px }
+      </style>
+      <body>
+        <div id="before"></div>
+        <div id="figure-1" class="figure"></div>
+        <div id="figure-2" class="figure"></div>
+      </body>''')
+
+    assert box_id(page, 'figure-1').position_y == 70
+    assert box_id(page, 'figure-2').position_y == 60

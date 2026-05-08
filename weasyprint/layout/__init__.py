@@ -235,8 +235,13 @@ class LayoutContext:
         self.footnotes = []
         self.page_footnotes = {}
         self.current_page_footnotes = []
+        self.current_page_floats = []
         self.reported_footnotes = []
+        self.reported_page_floats = []
+        self.reported_page_float_boxes = []
+        self.consumed_page_floats = []
         self.current_footnote_area = None  # Not initialized yet
+        self.page_top = None
         self.page_bottom = None
         self.string_set = defaultdict(lambda: defaultdict(list))
         self.running_elements = defaultdict(lambda: defaultdict(list))
@@ -291,6 +296,74 @@ class LayoutContext:
     def add_broken_out_of_flow(self, new_box, box, containing_block, resume_at):
         self.broken_out_of_flow[new_box] = (
             box, containing_block, self._excluded_shapes_root_boxes[-1], resume_at)
+
+    def report_page_float(self, parent_box, page_float):
+        """Mark a page float as being moved to the next page."""
+        self.reported_page_floats.append((
+            parent_box, parent_box.element, page_float))
+        self.reported_page_float_boxes.append(page_float)
+
+    def get_reported_page_floats(self, parent_box):
+        """Return page floats moved to this parent on the current page."""
+        parent_element = parent_box.element
+        page_floats = [
+            page_float
+            for box, element, page_float in self.reported_page_floats
+            if box is parent_box or (
+                parent_element is not None and element is parent_element)]
+        if page_floats:
+            self.reported_page_floats = [
+                (box, element, page_float)
+                for box, element, page_float in self.reported_page_floats
+                if not (
+                    box is parent_box or (
+                        parent_element is not None and
+                        element is parent_element))]
+        return page_floats
+
+    def consume_page_float(self, page_float):
+        """Mark a page float as already laid out before its source point."""
+        if page_float.element is not None:
+            self.consumed_page_floats.append(page_float.element)
+
+    def unconsume_page_float(self, page_float):
+        """Mark a page float as not laid out after all."""
+        element = page_float.element
+        if element is not None and element in self.consumed_page_floats:
+            self.consumed_page_floats.remove(element)
+
+    def is_consumed_page_float(self, page_float):
+        """Return whether a page float was already laid out."""
+        if page_float in self.reported_page_float_boxes:
+            self.reported_page_float_boxes.remove(page_float)
+            return False
+        element = page_float.element
+        if element is not None and element in self.consumed_page_floats:
+            return True
+        return False
+
+    def layout_page_float(self, page_float):
+        """Save current page bounds before laying out a page float."""
+        self.current_page_floats.append((
+            page_float, self.page_top, self.page_bottom))
+
+    def is_current_page_float(self, page_float):
+        """Return whether ``page_float`` is laid out on the current page."""
+        return any(
+            current_page_float is page_float
+            for current_page_float, _page_top, _page_bottom in
+            self.current_page_floats)
+
+    def unlayout_page_float(self, page_float):
+        """Restore page bounds when a tentative page float is removed."""
+        for index in range(len(self.current_page_floats) - 1, -1, -1):
+            laid_page_float, page_top, page_bottom = self.current_page_floats[index]
+            if laid_page_float is page_float:
+                del self.current_page_floats[index:]
+                self.page_top = page_top
+                self.page_bottom = page_bottom
+                self.unconsume_page_float(page_float)
+                break
 
     def get_string_set_for(self, page, name, keyword='first'):
         """Resolve value of string function."""

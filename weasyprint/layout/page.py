@@ -596,8 +596,17 @@ def make_page(context, root_box, page_type, resume_at, page_number,
 
     root_box.position_x = page.content_box_x()
     root_box.position_y = page.content_box_y()
+    context.page_top = root_box.position_y
     context.page_bottom = root_box.position_y + page.height
     initial_containing_block = page
+
+    if resume_at is None and context.reported_page_floats:
+        page_floats = [
+            page_float
+            for _box, _element, page_float in context.reported_page_floats]
+        context.reported_page_floats = []
+        context.reported_page_float_boxes = page_floats.copy()
+        root_box = root_box.copy_with_children(page_floats)
 
     footnote_area_style = context.style_for(page_type, '@footnote')
     footnote_area = boxes.FootnoteAreaBox(page, footnote_area_style)
@@ -614,6 +623,7 @@ def make_page(context, root_box, page_type, resume_at, page_number,
     context.create_block_formatting_context()
     context.current_page = page_number
     context.current_page_footnotes = []
+    context.current_page_floats = []
     context.current_footnote_area = footnote_area
 
     reported_footnotes = context.reported_footnotes
@@ -685,6 +695,13 @@ def make_page(context, root_box, page_type, resume_at, page_number,
             True, positioned_boxes, positioned_boxes, adjoining_margins)
         resume_at = initial_resume_at
     root_box.children = out_of_flow_boxes + root_box.children
+    root_descendants = set(root_box.descendants())
+    missing_page_floats = [
+        page_float for page_float, _page_top, _page_bottom
+        in context.current_page_floats
+        if page_float not in root_descendants]
+    if missing_page_floats:
+        root_box.children = [*root_box.children, *missing_page_floats]
 
     footnote_area = build.create_anonymous_boxes(footnote_area.deepcopy())
     footnote_area = block_level_layout(
@@ -977,7 +994,8 @@ def remake_page(index, context, root_box, html):
         # Setting content_changed to True ensures remake.
         # If resume_at is None (last page) it must be False to prevent endless
         # loops and list index out of range (see #794).
-        remake_state['content_changed'] = resume_at is not None
+        remake_state['content_changed'] = (
+            resume_at is not None or bool(context.reported_page_floats))
         item = resume_at, next_page, right_page, page_state, remake_state
         if index + 1 >= len(page_maker):
             page_maker.append(item)
@@ -994,7 +1012,7 @@ def make_all_pages(context, root_box, html, pages):
 
     """
     i = 0
-    reported_footnotes = None
+    reported_footnotes = reported_page_floats = None
     while True:
         remake_state = context.page_maker[i][-1]
         if (len(pages) == 0 or
@@ -1008,18 +1026,23 @@ def make_all_pages(context, root_box, html, pages):
             remake_state['content_lookups'] = []
             page, resume_at = remake_page(i, context, root_box, html)
             reported_footnotes = context.reported_footnotes
+            reported_page_floats = context.reported_page_floats
             yield page
         else:
             PROGRESS_LOGGER.info(
                 'Step 5 - Creating layout - Page %d (up-to-date)', i + 1)
             resume_at = context.page_maker[i + 1][0]
-            reported_footnotes = None
+            reported_footnotes = reported_page_floats = None
             yield pages[i]
 
         i += 1
-        if resume_at is None and not reported_footnotes:
+        if (
+                resume_at is None and not reported_footnotes and
+                not reported_page_floats):
             # Throw away obsolete pages and content
             context.page_maker = context.page_maker[:i + 1]
             context.broken_out_of_flow.clear()
             context.reported_footnotes.clear()
+            context.reported_page_floats.clear()
+            context.reported_page_float_boxes.clear()
             return

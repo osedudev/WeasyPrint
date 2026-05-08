@@ -753,11 +753,53 @@ def display(tokens):
 
 
 @property('float')
-@single_keyword
-def float_(keyword):  # XXX do not hide the "float" builtin
+def float_(tokens):  # XXX do not hide the "float" builtin
     """``float`` property validation."""
-    return keyword in (
-        'left', 'right', 'inline-start', 'inline-end', 'footnote', 'none')
+    keyword = get_single_keyword(tokens)
+    if keyword in (
+            'left', 'right', 'inline-start', 'inline-end', 'top', 'bottom',
+            'block-start', 'block-end', 'footnote', 'none'):
+        return keyword
+    elif keyword == 'snap-block':
+        return ('snap-block', Dimension(2, 'em'), Dimension(2, 'em'), 'near')
+
+    if len(tokens) != 1:
+        return
+    function = Function(tokens[0])
+    if function.name != 'snap-block':
+        return
+
+    arguments = function.split_comma(single_tokens=False)
+    if len(arguments) not in (1, 2):
+        return
+
+    lengths = tuple(
+        get_length(token, negative=False) for token in arguments[0])
+    if len(lengths) == 1:
+        start = end = lengths[0]
+    elif len(lengths) == 2:
+        start, end = lengths
+    else:
+        return
+    if None in (start, end):
+        return
+
+    side = 'near'
+    if len(arguments) == 2:
+        if len(arguments[1]) != 1:
+            return
+        side = get_keyword(arguments[1][0])
+        if side not in ('start', 'end', 'near'):
+            return
+
+    return ('snap-block', start, end, side)
+
+
+@property()
+@single_keyword
+def float_reference(keyword):
+    """``float-reference`` property validation."""
+    return keyword in ('inline', 'page')
 
 
 @property()

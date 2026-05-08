@@ -582,6 +582,10 @@ def display(style, name, value):
     """Compute the ``display`` property."""
     # See https://www.w3.org/TR/CSS21/visuren.html#dis-pos-flo.
     float_ = style.specified['float']
+    if (
+            style['float_reference'] == 'inline' and
+            isinstance(float_, tuple) and float_[0] == 'snap-block'):
+        float_ = 'none'
     position = style.specified['position']
     if position in ('absolute', 'fixed') or float_ != 'none' or style.is_root_element:
         if value == ('inline-table',):
@@ -603,6 +607,25 @@ def compute_float(style, name, value):
     position = style.specified['position']
     if position in ('absolute', 'fixed') or position[0] == 'running()':
         return 'none'
+    elif isinstance(value, tuple) and value[0] == 'snap-block':
+        if style['float_reference'] == 'inline':
+            return 'none'
+        start, end = (
+            length(style, name, snap_length)
+            for snap_length in value[1:3])
+        return ('snap-block', start, end, value[3])
+    elif style['float_reference'] == 'page':
+        return {
+            'block-start': 'top',
+            'block-end': 'bottom',
+        }.get(value, value)
+    elif style['float_reference'] == 'inline':
+        return {
+            'top': 'inline-start',
+            'block-start': 'inline-start',
+            'bottom': 'inline-end',
+            'block-end': 'inline-end',
+        }.get(value, value)
     else:
         return value
 

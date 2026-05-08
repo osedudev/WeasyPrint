@@ -473,6 +473,327 @@ def _linebox_layout(context, box, index, child, new_children, page_is_empty,
     return abort, stop, resume_at, position_y, new_footnotes, max_lines
 
 
+def _page_snap_length(value):
+    """Return a computed snap length as a pixel value."""
+    if value.unit is None:
+        return value.value
+    assert value.unit == 'px'
+    return value.value
+
+
+def _page_float_side(context, child, bottom_space, new_children):
+    """Return how a page float should be placed."""
+    if not child.is_page_float() or context.in_column:
+        return None
+
+    available_bottom = context.page_bottom - bottom_space
+    natural_top = child.position_y
+    natural_bottom = child.position_y + child.margin_height()
+    float_ = child.style['float']
+
+    _, start, end, side = float_
+    start = _page_snap_length(start)
+    end = _page_snap_length(end)
+
+    fits = not context.overflows(available_bottom, natural_bottom)
+    if not fits:
+        return None
+
+    start_distance = natural_top - context.page_top
+    end_distance = available_bottom - natural_bottom
+    can_snap_start = side == 'start' and start_distance <= start
+    can_snap_end = side == 'end' and end_distance <= end
+
+    if can_snap_end:
+        return 'end'
+    elif can_snap_start and not new_children:
+        return 'start'
+
+
+def _should_snap_overflow_page_float(
+        context, child, bottom_space, page_is_empty, new_children):
+    """Return whether an overflowing page float should snap to this page."""
+    if (
+            not child.is_page_float() or context.in_column or
+            (page_is_empty and not new_children)):
+        return False
+
+    float_ = child.style['float']
+    if not (isinstance(float_, tuple) and float_[0] == 'snap-block'):
+        return False
+
+    _, _start, end, side = float_
+    if side not in ('end', 'near'):
+        return False
+
+    available_bottom = context.page_bottom - bottom_space
+    end_distance = available_bottom - child.position_y
+    threshold = _page_snap_length(end)
+    result = 0 <= end_distance <= threshold
+    return result
+
+
+def _snap_overflow_page_float(context, child, index, new_children):
+    """Place an overflowing page float at the current page block-end."""
+    _snap_page_float(context, child, 'end')
+    child.index = index
+    new_children.append(child)
+
+
+def _schedule_page_float(context, parent, child, page_float, index):
+    """Place ``page_float`` at this parent’s start on the next page."""
+    page_float.index = index
+    context.report_page_float(parent, page_float)
+    context.consume_page_float(child)
+
+
+def _should_snap_unlaid_page_float(context, child, measured_child, bottom_space):
+    """Return whether an unlaid page float should snap to this page."""
+    if not (
+            child.is_page_float() and measured_child is not None and
+            not context.in_column):
+        return False
+
+    float_ = child.style['float']
+    if not (isinstance(float_, tuple) and float_[0] == 'snap-block'):
+        return False
+
+    _, _start, end, side = float_
+    if side not in ('end', 'near'):
+        return False
+
+    available_bottom = context.page_bottom - bottom_space
+    remaining_space = available_bottom - child.position_y
+    if remaining_space < 0:
+        return False
+
+    threshold = _page_snap_length(end)
+    overflow = measured_child.margin_height() - remaining_space
+    return 0 <= overflow <= threshold
+
+
+def _should_schedule_page_float(context, child, measured_child, bottom_space):
+    """Return whether an unlaid page float should move to the next page."""
+    if not (
+            child.is_page_float() and measured_child is not None and
+            not context.in_column):
+        return False
+
+    float_ = child.style['float']
+    if not (isinstance(float_, tuple) and float_[0] == 'snap-block'):
+        return False
+
+    _, _start, end, side = float_
+    if side not in ('end', 'near'):
+        return False
+
+    available_bottom = context.page_bottom - bottom_space
+    remaining_space = available_bottom - child.position_y
+    if remaining_space < 0:
+        return False
+
+    threshold = _page_snap_length(end)
+    if remaining_space > threshold:
+        return False
+
+    page_height = context.page_bottom - context.page_top
+    return measured_child.margin_height() <= page_height
+
+
+def _should_keep_page_float(context, child, measured_child, bottom_space):
+    """Return whether a deferred page float fits in normal flow."""
+    if not (
+            child.is_page_float() and measured_child is not None and
+            not context.in_column):
+        return False
+
+    float_ = child.style['float']
+    if not (isinstance(float_, tuple) and float_[0] == 'snap-block'):
+        return False
+
+    bottom = measured_child.position_y + measured_child.margin_height()
+    return not context.overflows_page(bottom_space, bottom)
+
+
+def _should_snap_deferred_page_float(context, child, measured_child, position_y):
+    """Return whether a deferred page float can snap to this page end."""
+    if not (
+            child.is_page_float() and measured_child is not None and
+            not context.in_column):
+        return False
+
+    float_ = child.style['float']
+    if not (isinstance(float_, tuple) and float_[0] == 'snap-block'):
+        return False
+
+    if float_[3] not in ('end', 'near'):
+        return False
+
+    target_y = context.page_bottom - measured_child.margin_height()
+    return target_y >= position_y
+
+
+def _should_snap_page_float_with_earlier_break(
+        context, child, measured_child, position_y):
+    """Return whether earlier content can be split for a page float."""
+    if not (
+            child.is_page_float() and measured_child is not None and
+            not context.in_column):
+        return False
+
+    float_ = child.style['float']
+    if not (isinstance(float_, tuple) and float_[0] == 'snap-block'):
+        return False
+
+    _, _start, end, side = float_
+    if side not in ('end', 'near'):
+        return False
+
+    page_height = context.page_bottom - context.page_top
+    if measured_child.margin_height() > page_height:
+        return False
+
+    target_y = context.page_bottom - measured_child.margin_height()
+    if target_y >= position_y:
+        return False
+
+    threshold = _page_snap_length(end)
+    shift = child.position_y - target_y
+    return 1.5 * threshold < shift <= 2 * threshold
+
+
+def _snap_page_float(context, child, side, previous_children=()):
+    """Position ``child`` as a page float."""
+    context.layout_page_float(child)
+    if side == 'end':
+        target_y = context.page_bottom - child.margin_height()
+        child.translate(dy=target_y - child.position_y)
+        context.page_bottom = target_y
+    else:
+        assert side == 'start'
+        height = child.margin_height()
+        child.translate(dy=context.page_top - child.position_y)
+        for previous_child in previous_children:
+            previous_child.translate(dy=height)
+        context.page_top += height
+
+
+def _children_bottom(children):
+    """Return the bottom of in-flow children."""
+    bottoms = []
+    for child in children:
+        if not child.is_in_normal_flow():
+            continue
+        if isinstance(child, boxes.ParentBox) and child.children:
+            bottoms.append(_children_bottom(child.children))
+        else:
+            bottoms.append(child.position_y + child.margin_height())
+    return max(bottoms, default=-inf)
+
+
+def _snap_page_float_with_earlier_break(
+        context, index, child, measured_child, new_children, absolute_boxes,
+        fixed_boxes, position_y, next_page, measured_max_lines, abort, stop):
+    """Snap a page float and move overlapping content to the next page."""
+    target_y = context.page_bottom - measured_child.margin_height()
+    resume_at = None
+    children = new_children
+    while _children_bottom(children) > target_y:
+        result = find_earlier_page_break(
+            context, children, absolute_boxes, fixed_boxes)
+        if result is None:
+            return
+        children, resume_at = result
+
+    _snap_overflow_page_float(context, measured_child, index, children)
+    context.consume_page_float(child)
+    return (
+        abort, True, resume_at, min(position_y, context.page_bottom), [],
+        next_page, children,
+        measured_max_lines)
+
+
+def _deferred_page_float_layout(
+        context, box, index, child, new_children, absolute_boxes, fixed_boxes,
+        adjoining_margins, bottom_space, position_y, skip_stack,
+        first_letter_style, first_line_style, discard, next_page, max_lines,
+        child_position_x, child_position_y, excluded_shapes, abort, stop):
+    """Try to keep, snap or schedule a page float laid out tentatively."""
+    child.position_x = child_position_x
+    child.position_y = child_position_y
+    context.excluded_shapes = excluded_shapes.copy()
+    (measured_child, measured_resume_at, _measured_next_page,
+     measured_adjoining_margins, measured_collapsing_through,
+     measured_max_lines) = block_level_layout(
+         context, child, -inf, skip_stack, box, True, absolute_boxes,
+         fixed_boxes, adjoining_margins, first_letter_style, first_line_style,
+         discard, max_lines)
+
+    if measured_resume_at is None and not measured_collapsing_through:
+        if _should_snap_unlaid_page_float(
+                context, child, measured_child, bottom_space):
+            measured_child.index = index
+            target_y = context.page_bottom - measured_child.margin_height()
+            context.excluded_shapes = excluded_shapes.copy()
+            if target_y < position_y:
+                if _should_snap_page_float_with_earlier_break(
+                        context, child, measured_child, position_y):
+                    result = _snap_page_float_with_earlier_break(
+                        context, index, child, measured_child, new_children,
+                        absolute_boxes, fixed_boxes, position_y, next_page,
+                        measured_max_lines, abort, stop)
+                    if result is not None:
+                        return result
+                _schedule_page_float(context, box, child, measured_child, index)
+                return (
+                    abort, stop, None, position_y, [], next_page, new_children,
+                    measured_max_lines)
+            _snap_overflow_page_float(
+                context, measured_child, index, new_children)
+            return (
+                abort, stop, None, position_y, [], next_page, new_children,
+                measured_max_lines)
+        elif _should_keep_page_float(
+                context, child, measured_child, bottom_space):
+            position_y = (
+                measured_child.border_box_y() +
+                measured_child.border_height())
+            adjoining_margins = measured_adjoining_margins
+            adjoining_margins.append(measured_child.margin_bottom)
+            measured_child.index = index
+            new_children.append(measured_child)
+            return (
+                abort, stop, None, position_y, adjoining_margins, next_page,
+                new_children, measured_max_lines)
+        elif _should_snap_page_float_with_earlier_break(
+                context, child, measured_child, position_y):
+            result = _snap_page_float_with_earlier_break(
+                context, index, child, measured_child, new_children,
+                absolute_boxes, fixed_boxes, position_y, next_page,
+                measured_max_lines, abort, stop)
+            if result is not None:
+                return result
+        elif _should_snap_deferred_page_float(
+                context, child, measured_child, position_y):
+            context.excluded_shapes = excluded_shapes.copy()
+            _snap_overflow_page_float(
+                context, measured_child, index, new_children)
+            return (
+                abort, stop, None, position_y, [], next_page, new_children,
+                measured_max_lines)
+        elif _should_schedule_page_float(
+                context, child, measured_child, bottom_space):
+            context.excluded_shapes = excluded_shapes.copy()
+            _schedule_page_float(context, box, child, measured_child, index)
+            return (
+                abort, stop, None, position_y, [], next_page, new_children,
+                measured_max_lines)
+
+    if measured_child is not None:
+        remove_placeholders(context, [measured_child], absolute_boxes, fixed_boxes)
+    context.excluded_shapes = excluded_shapes.copy()
+
+
 def _in_flow_layout(context, box, index, child, new_children, page_is_empty,
                     absolute_boxes, fixed_boxes, adjoining_margins, bottom_space,
                     position_y, skip_stack, first_letter_style, first_line_style,
@@ -554,11 +875,52 @@ def _in_flow_layout(context, box, index, child, new_children, page_is_empty,
         child for child in new_children
         if not isinstance(child, AbsolutePlaceholder))
 
+    child_position_x = child.position_x
+    child_position_y = child.position_y
+    excluded_shapes = [
+        shape for shape in context.excluded_shapes
+        if shape.position_y <= child_position_y]
     (new_child, resume_at, next_page, next_adjoining_margins,
      collapsing_through, max_lines) = block_level_layout(
          context, child, bottom_space, skip_stack, box, page_is_empty_with_no_children,
          absolute_boxes, fixed_boxes, adjoining_margins, first_letter_style,
          first_line_style, discard, max_lines)
+
+    if (
+            child.is_page_float() and new_child is not None and
+            resume_at is not None and not collapsing_through):
+        remove_placeholders(context, [new_child], absolute_boxes, fixed_boxes)
+        result = _deferred_page_float_layout(
+            context, box, index, child, new_children, absolute_boxes,
+            fixed_boxes, adjoining_margins, bottom_space, position_y,
+            skip_stack, first_letter_style, first_line_style, discard,
+            next_page, max_lines, child_position_x, child_position_y,
+            excluded_shapes, abort, stop)
+        if result is not None:
+            return result
+        child.position_x = child_position_x
+        child.position_y = child_position_y
+        (new_child, resume_at, next_page, next_adjoining_margins,
+         collapsing_through, max_lines) = block_level_layout(
+             context, child, bottom_space, skip_stack, box,
+             page_is_empty_with_no_children, absolute_boxes, fixed_boxes,
+             adjoining_margins, first_letter_style, first_line_style, discard,
+             max_lines)
+
+    if (
+            new_child is not None and resume_at is None and
+            not collapsing_through):
+        page_float_side = _page_float_side(
+            context, new_child, bottom_space, new_children)
+        if page_float_side in ('start', 'end'):
+            _snap_page_float(context, new_child, page_float_side)
+            if page_float_side == 'start':
+                position_y = context.page_top
+            new_child.index = index
+            new_children.append(new_child)
+            return (
+                abort, stop, None, position_y, [], next_page, new_children,
+                max_lines)
 
     # Check that child doesn’t overflow and set next position_y.
     if new_child is not None:
@@ -578,20 +940,51 @@ def _in_flow_layout(context, box, index, child, new_children, page_is_empty,
 
             can_break = not (page_is_empty_with_no_children or box.is_monolithic())
             if can_break and content_page_overflow:
-                # Child content overflows the page area, display it on the next page.
-                remove_placeholders(context, [new_child], absolute_boxes, fixed_boxes)
-                new_child = None
+                if _should_snap_overflow_page_float(
+                        context, new_child, bottom_space, page_is_empty,
+                        new_children):
+                    target_y = context.page_bottom - new_child.margin_height()
+                    if target_y < position_y:
+                        _schedule_page_float(context, box, child, new_child, index)
+                    else:
+                        _snap_overflow_page_float(
+                            context, new_child, index, new_children)
+                    return (
+                        abort, stop, None, position_y, [], next_page,
+                        new_children, max_lines)
+                else:
+                    # Child content overflows the page area, display it on the
+                    # next page.
+                    remove_placeholders(
+                        context, [new_child], absolute_boxes, fixed_boxes)
+                    new_child = None
             elif can_break and border_page_overflow:
-                # Child border/padding/margin overflows the page area, do the layout
-                # again with a bottom_space value that includes them.
-                remove_placeholders(context, [new_child], absolute_boxes, fixed_boxes)
-                (new_child, resume_at, next_page, next_adjoining_margins,
-                 collapsing_through, max_lines) = block_level_layout(
-                     context, child, bottom_space, skip_stack, box,
-                     page_is_empty_with_no_children, absolute_boxes, fixed_boxes,
-                     adjoining_margins, discard, max_lines)
-                if new_child:
-                    position_y = new_child.border_box_y() + new_child.border_height()
+                if _should_snap_overflow_page_float(
+                        context, new_child, bottom_space, page_is_empty,
+                        new_children):
+                    target_y = context.page_bottom - new_child.margin_height()
+                    if target_y < position_y:
+                        _schedule_page_float(context, box, child, new_child, index)
+                    else:
+                        _snap_overflow_page_float(
+                            context, new_child, index, new_children)
+                    return (
+                        abort, stop, None, position_y, [], next_page,
+                        new_children, max_lines)
+                else:
+                    # Child border/padding/margin overflows the page area, do
+                    # the layout again with a bottom_space value that includes
+                    # them.
+                    remove_placeholders(
+                        context, [new_child], absolute_boxes, fixed_boxes)
+                    (new_child, resume_at, next_page, next_adjoining_margins,
+                     collapsing_through, max_lines) = block_level_layout(
+                         context, child, bottom_space, skip_stack, box,
+                         page_is_empty_with_no_children, absolute_boxes, fixed_boxes,
+                         adjoining_margins, discard, max_lines)
+                    if new_child:
+                        position_y = (
+                            new_child.border_box_y() + new_child.border_height())
             else:
                 position_y = new_position_y
 
@@ -605,6 +998,16 @@ def _in_flow_layout(context, box, index, child, new_children, page_is_empty,
             position_y = new_child.border_box_y() + new_child.border_height()
 
     if new_child is None:
+        if child.is_page_float():
+            if new_children or not page_is_empty:
+                result = _deferred_page_float_layout(
+                    context, box, index, child, new_children, absolute_boxes,
+                    fixed_boxes, adjoining_margins, bottom_space, position_y,
+                    skip_stack, first_letter_style, first_line_style, discard,
+                    next_page, max_lines, child_position_x, child_position_y,
+                    excluded_shapes, abort, stop)
+                if result is not None:
+                    return result
         # Nothing fits in the remaining space of this page: break.
         if avoid_page_break(page_break, context):
             # TODO: fill the blank space at the bottom of the page.
@@ -726,10 +1129,23 @@ def block_container_layout(context, box, bottom_space, skip_stack, page_is_empty
         skip = 0
     else:
         (skip, skip_stack), = skip_stack.items()
+    for page_float in context.get_reported_page_floats(box):
+        page_float.translate(
+            dx=position_x - page_float.position_x,
+            dy=position_y - page_float.position_y)
+        new_children.append(page_float)
+        position_y = page_float.border_box_y() + page_float.border_height()
+        adjoining_margins = [page_float.margin_bottom]
+        page_is_empty = False
+
     for index, child in enumerate(box.children[skip:], start=(skip or 0)):
         child.position_x = position_x
         child.position_y = position_y  # doesn’t count adjoining_margins
         new_footnotes = []
+
+        if child.is_page_float() and context.is_consumed_page_float(child):
+            skip_stack = None
+            continue
 
         if not child.is_in_normal_flow():
             # Layout out-of-flow child.
@@ -1069,8 +1485,17 @@ def find_earlier_page_break(context, children, absolute_boxes, fixed_boxes):
     else:
         return None
 
+    kept_page_floats = [
+        box for child in children[index:] for box in child.descendants()
+        if box.is_page_float() and context.is_current_page_float(box)]
+    if kept_page_floats:
+        new_children = [*new_children, *kept_page_floats]
+
     # TODO: don’t remove absolute and fixed placeholders found in table footers
-    remove_placeholders(context, children[index:], absolute_boxes, fixed_boxes)
+    remove_placeholders(
+        context,
+        [child for child in children[index:] if child not in kept_page_floats],
+        absolute_boxes, fixed_boxes)
     return new_children, resume_at
 
 
@@ -1105,6 +1530,8 @@ def remove_placeholders(context, box_list, absolute_boxes, fixed_boxes):
             fixed_boxes.remove(box)
         if box.footnote:
             context.unlayout_footnote(box.footnote)
+        if box.is_page_float() and not context.is_current_page_float(box):
+            context.unlayout_page_float(box)
         if box in context.broken_out_of_flow:
             context.broken_out_of_flow.pop(box)
 

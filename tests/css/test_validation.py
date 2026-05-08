@@ -145,6 +145,34 @@ def test_spacing_invalid(rule):
 
 @assert_no_logs
 @pytest.mark.parametrize(('rule', 'value'), [
+    ('float-reference: page', 'page'),
+    ('float-reference: inline', 'inline'),
+    ('float: snap-block', ('snap-block', (2, 'em'), (2, 'em'), 'near')),
+    ('float: snap-block(20px)', (
+        'snap-block', (20, 'px'), (20, 'px'), 'near')),
+    ('float: snap-block(20px, end)', (
+        'snap-block', (20, 'px'), (20, 'px'), 'end')),
+    ('float: snap-block(10px 20px, start)', (
+        'snap-block', (10, 'px'), (20, 'px'), 'start')),
+])
+def test_page_floats(rule, value):
+    assert get_value(rule) == value
+
+
+@assert_no_logs
+@pytest.mark.parametrize('rule', [
+    'float-reference: column',
+    'float: snap-block()',
+    'float: snap-block(20px, left)',
+    'float: snap-block(20px 30px 40px)',
+    'float: snap-block(20px, end, start)',
+])
+def test_page_floats_invalid(rule):
+    assert_invalid(rule)
+
+
+@assert_no_logs
+@pytest.mark.parametrize(('rule', 'value'), [
     ('none', 'none'),
     ('overline', {'overline'}),
     ('overline blink line-through', {'blink', 'line-through', 'overline'}),
