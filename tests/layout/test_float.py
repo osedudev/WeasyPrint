@@ -1067,7 +1067,7 @@ def test_page_float_snap_block_breaks_earlier_content():
         #text { height: 20px }
         #figure {
           float-reference: page;
-          float: snap-block(8px, end);
+          float: snap-block(20px, end);
           height: 40px;
           width: 80px;
         }
@@ -1095,7 +1095,7 @@ def test_page_float_snap_block_earlier_break_threshold_too_small():
         #text { height: 20px }
         #figure {
           float-reference: page;
-          float: snap-block(7px, end);
+          float: snap-block(14px, end);
           height: 40px;
           width: 80px;
         }

@@ -481,19 +481,28 @@ def _page_snap_length(value):
     return value.value
 
 
+def _page_float_snap(context, child, sides=None):
+    """Return snap-block data for a page float."""
+    if not child.is_page_float() or context.in_column:
+        return
+
+    _, start, end, side = child.style['float']
+    if sides is not None and side not in sides:
+        return
+
+    return _page_snap_length(start), _page_snap_length(end), side
+
+
 def _page_float_side(context, child, bottom_space, new_children):
     """Return how a page float should be placed."""
-    if not child.is_page_float() or context.in_column:
+    snap = _page_float_snap(context, child)
+    if snap is None:
         return None
 
     available_bottom = context.page_bottom - bottom_space
     natural_top = child.position_y
     natural_bottom = child.position_y + child.margin_height()
-    float_ = child.style['float']
-
-    _, start, end, side = float_
-    start = _page_snap_length(start)
-    end = _page_snap_length(end)
+    start, end, side = snap
 
     fits = not context.overflows(available_bottom, natural_bottom)
     if not fits:
@@ -513,28 +522,20 @@ def _page_float_side(context, child, bottom_space, new_children):
 def _should_snap_overflow_page_float(
         context, child, bottom_space, page_is_empty, new_children):
     """Return whether an overflowing page float should snap to this page."""
-    if (
-            not child.is_page_float() or context.in_column or
-            (page_is_empty and not new_children)):
+    if page_is_empty and not new_children:
         return False
 
-    float_ = child.style['float']
-    if not (isinstance(float_, tuple) and float_[0] == 'snap-block'):
-        return False
-
-    _, _start, end, side = float_
-    if side not in ('end', 'near'):
+    snap = _page_float_snap(context, child, ('end', 'near'))
+    if snap is None:
         return False
 
     available_bottom = context.page_bottom - bottom_space
     end_distance = available_bottom - child.position_y
-    threshold = _page_snap_length(end)
-    result = 0 <= end_distance <= threshold
-    return result
+    return 0 <= end_distance <= snap[1]
 
 
-def _snap_overflow_page_float(context, child, index, new_children):
-    """Place an overflowing page float at the current page block-end."""
+def _append_page_float_at_end(context, child, index, new_children):
+    """Place a page float at the current page block-end."""
     _snap_page_float(context, child, 'end')
     child.index = index
     new_children.append(child)
@@ -549,17 +550,11 @@ def _schedule_page_float(context, parent, child, page_float, index):
 
 def _should_snap_unlaid_page_float(context, child, measured_child, bottom_space):
     """Return whether an unlaid page float should snap to this page."""
-    if not (
-            child.is_page_float() and measured_child is not None and
-            not context.in_column):
+    if measured_child is None:
         return False
 
-    float_ = child.style['float']
-    if not (isinstance(float_, tuple) and float_[0] == 'snap-block'):
-        return False
-
-    _, _start, end, side = float_
-    if side not in ('end', 'near'):
+    snap = _page_float_snap(context, child, ('end', 'near'))
+    if snap is None:
         return False
 
     available_bottom = context.page_bottom - bottom_space
@@ -567,24 +562,17 @@ def _should_snap_unlaid_page_float(context, child, measured_child, bottom_space)
     if remaining_space < 0:
         return False
 
-    threshold = _page_snap_length(end)
     overflow = measured_child.margin_height() - remaining_space
-    return 0 <= overflow <= threshold
+    return 0 <= overflow <= snap[1]
 
 
 def _should_schedule_page_float(context, child, measured_child, bottom_space):
     """Return whether an unlaid page float should move to the next page."""
-    if not (
-            child.is_page_float() and measured_child is not None and
-            not context.in_column):
+    if measured_child is None:
         return False
 
-    float_ = child.style['float']
-    if not (isinstance(float_, tuple) and float_[0] == 'snap-block'):
-        return False
-
-    _, _start, end, side = float_
-    if side not in ('end', 'near'):
+    snap = _page_float_snap(context, child, ('end', 'near'))
+    if snap is None:
         return False
 
     available_bottom = context.page_bottom - bottom_space
@@ -592,8 +580,7 @@ def _should_schedule_page_float(context, child, measured_child, bottom_space):
     if remaining_space < 0:
         return False
 
-    threshold = _page_snap_length(end)
-    if remaining_space > threshold:
+    if remaining_space > snap[1]:
         return False
 
     page_height = context.page_bottom - context.page_top
@@ -602,13 +589,7 @@ def _should_schedule_page_float(context, child, measured_child, bottom_space):
 
 def _should_keep_page_float(context, child, measured_child, bottom_space):
     """Return whether a deferred page float fits in normal flow."""
-    if not (
-            child.is_page_float() and measured_child is not None and
-            not context.in_column):
-        return False
-
-    float_ = child.style['float']
-    if not (isinstance(float_, tuple) and float_[0] == 'snap-block'):
+    if measured_child is None or _page_float_snap(context, child) is None:
         return False
 
     bottom = measured_child.position_y + measured_child.margin_height()
@@ -617,16 +598,9 @@ def _should_keep_page_float(context, child, measured_child, bottom_space):
 
 def _should_snap_deferred_page_float(context, child, measured_child, position_y):
     """Return whether a deferred page float can snap to this page end."""
-    if not (
-            child.is_page_float() and measured_child is not None and
-            not context.in_column):
-        return False
-
-    float_ = child.style['float']
-    if not (isinstance(float_, tuple) and float_[0] == 'snap-block'):
-        return False
-
-    if float_[3] not in ('end', 'near'):
+    if (
+            measured_child is None or
+            _page_float_snap(context, child, ('end', 'near')) is None):
         return False
 
     target_y = context.page_bottom - measured_child.margin_height()
@@ -636,17 +610,11 @@ def _should_snap_deferred_page_float(context, child, measured_child, position_y)
 def _should_snap_page_float_with_earlier_break(
         context, child, measured_child, position_y):
     """Return whether earlier content can be split for a page float."""
-    if not (
-            child.is_page_float() and measured_child is not None and
-            not context.in_column):
+    if measured_child is None:
         return False
 
-    float_ = child.style['float']
-    if not (isinstance(float_, tuple) and float_[0] == 'snap-block'):
-        return False
-
-    _, _start, end, side = float_
-    if side not in ('end', 'near'):
+    snap = _page_float_snap(context, child, ('end', 'near'))
+    if snap is None:
         return False
 
     page_height = context.page_bottom - context.page_top
@@ -657,9 +625,7 @@ def _should_snap_page_float_with_earlier_break(
     if target_y >= position_y:
         return False
 
-    threshold = _page_snap_length(end)
-    shift = child.position_y - target_y
-    return 1.5 * threshold < shift <= 2 * threshold
+    return child.position_y - target_y <= snap[1]
 
 
 def _snap_page_float(context, child, side, previous_children=()):
@@ -705,7 +671,7 @@ def _snap_page_float_with_earlier_break(
             return
         children, resume_at = result
 
-    _snap_overflow_page_float(context, measured_child, index, children)
+    _append_page_float_at_end(context, measured_child, index, children)
     context.consume_page_float(child)
     return (
         abort, True, resume_at, min(position_y, context.page_bottom), [],
@@ -748,7 +714,7 @@ def _deferred_page_float_layout(
                 return (
                     abort, stop, None, position_y, [], next_page, new_children,
                     measured_max_lines)
-            _snap_overflow_page_float(
+            _append_page_float_at_end(
                 context, measured_child, index, new_children)
             return (
                 abort, stop, None, position_y, [], next_page, new_children,
@@ -776,7 +742,7 @@ def _deferred_page_float_layout(
         elif _should_snap_deferred_page_float(
                 context, child, measured_child, position_y):
             context.excluded_shapes = excluded_shapes.copy()
-            _snap_overflow_page_float(
+            _append_page_float_at_end(
                 context, measured_child, index, new_children)
             return (
                 abort, stop, None, position_y, [], next_page, new_children,
@@ -947,7 +913,7 @@ def _in_flow_layout(context, box, index, child, new_children, page_is_empty,
                     if target_y < position_y:
                         _schedule_page_float(context, box, child, new_child, index)
                     else:
-                        _snap_overflow_page_float(
+                        _append_page_float_at_end(
                             context, new_child, index, new_children)
                     return (
                         abort, stop, None, position_y, [], next_page,
@@ -966,7 +932,7 @@ def _in_flow_layout(context, box, index, child, new_children, page_is_empty,
                     if target_y < position_y:
                         _schedule_page_float(context, box, child, new_child, index)
                     else:
-                        _snap_overflow_page_float(
+                        _append_page_float_at_end(
                             context, new_child, index, new_children)
                     return (
                         abort, stop, None, position_y, [], next_page,
